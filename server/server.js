@@ -1,24 +1,34 @@
 // YouTube Music Together - Sync Server
-// Serveur WebSocket pour la synchronisation en temps réel
+// Serveur Socket.io pour la synchronisation en temps réel
 
-const WebSocket = require('ws');
+const express = require('express');
 const http = require('http');
+const { Server } = require('socket.io');
+const cors = require('cors');
 
 const PORT = process.env.PORT || 3000;
 
-// Créer un serveur HTTP simple pour health checks
-const httpServer = http.createServer((req, res) => {
-    if (req.url === '/health') {
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ status: 'ok', rooms: rooms.size }));
-    } else {
-        res.writeHead(200, { 'Content-Type': 'text/plain' });
-        res.end('YouTube Music Together Server');
-    }
+const app = express();
+app.use(cors());
+
+// Health check endpoint
+app.get('/', (req, res) => {
+    res.send('YouTube Music Together Server is running!');
 });
 
-// Créer le serveur WebSocket
-const wss = new WebSocket.Server({ server: httpServer });
+app.get('/health', (req, res) => {
+    res.json({ status: 'ok', rooms: rooms.size });
+});
+
+const httpServer = http.createServer(app);
+
+const io = new Server(httpServer, {
+    cors: {
+        origin: "*",
+        methods: ["GET", "POST"]
+    },
+    transports: ['websocket', 'polling']
+});
 
 // Stockage des rooms
 const rooms = new Map();
@@ -36,31 +46,7 @@ function generateRoomCode() {
     return code;
 }
 
-// Générer un ID de participant
-function generateParticipantId() {
-    return 'user_' + Math.random().toString(36).substr(2, 9);
-}
-
-// Envoyer un message à un client
-function sendToClient(ws, type, data = {}) {
-    if (ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ type, ...data }));
-    }
-}
-
-// Broadcast à tous les participants d'une room (sauf l'expéditeur)
-function broadcastToRoom(roomCode, type, data, excludeWs = null) {
-    const room = rooms.get(roomCode);
-    if (!room) return;
-
-    room.participants.forEach((participant) => {
-        if (participant.ws !== excludeWs && participant.ws.readyState === WebSocket.OPEN) {
-            sendToClient(participant.ws, type, data);
-        }
-    });
-}
-
-// Obtenir la liste des participants (sans le WebSocket)
+// Obtenir la liste des participants
 function getParticipantsList(room) {
     return room.participants.map(p => ({
         id: p.id,
@@ -68,226 +54,174 @@ function getParticipantsList(room) {
     }));
 }
 
-// Gérer les connexions WebSocket
-wss.on('connection', (ws) => {
-    console.log('New client connected');
+// Gérer les connexions Socket.io
+io.on('connection', (socket) => {
+    console.log('Client connected:', socket.id);
 
-    let participantId = null;
     let currentRoomCode = null;
+    let isHost = false;
 
-    ws.on('message', (data) => {
-        try {
-            const message = JSON.parse(data.toString());
-            console.log('Received:', message.type, message);
+    // Créer une room
+    socket.on('create-room', () => {
+        const roomCode = generateRoomCode();
 
-            switch (message.type) {
-                case 'create-room': {
-                    const roomCode = generateRoomCode();
-                    participantId = generateParticipantId();
+        rooms.set(roomCode, {
+            code: roomCode,
+            hostId: socket.id,
+            participants: [{
+                id: socket.id,
+                isHost: true
+            }],
+            currentState: null,
+            createdAt: Date.now()
+        });
 
-                    rooms.set(roomCode, {
-                        code: roomCode,
-                        hostId: participantId,
-                        participants: [{
-                            id: participantId,
-                            ws: ws,
-                            isHost: true
-                        }],
-                        currentState: null,
-                        createdAt: Date.now()
-                    });
+        currentRoomCode = roomCode;
+        isHost = true;
+        socket.join(roomCode);
 
-                    currentRoomCode = roomCode;
+        socket.emit('room-created', {
+            roomCode,
+            participantId: socket.id
+        });
 
-                    sendToClient(ws, 'room-created', {
-                        roomCode,
-                        participantId
-                    });
-
-                    console.log(`Room ${roomCode} created by ${participantId}`);
-                    break;
-                }
-
-                case 'join-room': {
-                    const { roomCode } = message;
-                    const room = rooms.get(roomCode);
-
-                    if (!room) {
-                        sendToClient(ws, 'error', { message: 'Room not found' });
-                        break;
-                    }
-
-                    participantId = generateParticipantId();
-                    room.participants.push({
-                        id: participantId,
-                        ws: ws,
-                        isHost: false
-                    });
-
-                    currentRoomCode = roomCode;
-
-                    // Notifier le nouveau participant
-                    sendToClient(ws, 'room-joined', {
-                        roomCode,
-                        participantId,
-                        participants: getParticipantsList(room)
-                    });
-
-                    // Notifier les autres participants
-                    broadcastToRoom(roomCode, 'participant-joined', {
-                        participantId,
-                        participants: getParticipantsList(room)
-                    }, ws);
-
-                    console.log(`${participantId} joined room ${roomCode}`);
-                    break;
-                }
-
-                case 'rejoin-room': {
-                    const { roomCode } = message;
-                    const room = rooms.get(roomCode);
-
-                    if (!room) {
-                        sendToClient(ws, 'error', { message: 'Room no longer exists' });
-                        break;
-                    }
-
-                    participantId = generateParticipantId();
-                    room.participants.push({
-                        id: participantId,
-                        ws: ws,
-                        isHost: false
-                    });
-
-                    currentRoomCode = roomCode;
-
-                    sendToClient(ws, 'room-joined', {
-                        roomCode,
-                        participantId,
-                        participants: getParticipantsList(room)
-                    });
-
-                    broadcastToRoom(roomCode, 'participant-joined', {
-                        participantId,
-                        participants: getParticipantsList(room)
-                    }, ws);
-
-                    console.log(`${participantId} rejoined room ${roomCode}`);
-                    break;
-                }
-
-                case 'leave-room': {
-                    if (currentRoomCode) {
-                        leaveRoom(ws, currentRoomCode, participantId);
-                    }
-                    break;
-                }
-
-                case 'sync-state': {
-                    // Synchroniser l'état du player avec tous les participants
-                    const { roomCode, ...stateData } = message;
-
-                    if (!rooms.has(roomCode)) {
-                        sendToClient(ws, 'error', { message: 'Room not found' });
-                        break;
-                    }
-
-                    const room = rooms.get(roomCode);
-                    room.currentState = stateData;
-
-                    // Broadcast aux autres participants
-                    broadcastToRoom(roomCode, 'sync-state', stateData, ws);
-
-                    console.log(`Sync state in ${roomCode}:`, stateData.type);
-                    break;
-                }
-
-                case 'request-sync': {
-                    // Demander une synchronisation (pour les nouveaux participants)
-                    const { roomCode } = message;
-                    const room = rooms.get(roomCode);
-
-                    if (room && room.currentState) {
-                        sendToClient(ws, 'sync-state', {
-                            ...room.currentState,
-                            type: 'full-sync'
-                        });
-                    }
-                    break;
-                }
-            }
-        } catch (err) {
-            console.error('Error processing message:', err);
-        }
+        console.log(`Room ${roomCode} created by ${socket.id}`);
     });
 
-    ws.on('close', () => {
-        console.log('Client disconnected');
-        if (currentRoomCode && participantId) {
-            leaveRoom(ws, currentRoomCode, participantId);
-        }
-    });
+    // Rejoindre une room
+    socket.on('join-room', ({ roomCode }) => {
+        const room = rooms.get(roomCode);
 
-    ws.on('error', (error) => {
-        console.error('WebSocket error:', error);
-    });
-});
-
-// Retirer un participant d'une room
-function leaveRoom(ws, roomCode, participantId) {
-    const room = rooms.get(roomCode);
-    if (!room) return;
-
-    // Retirer le participant
-    room.participants = room.participants.filter(p => p.id !== participantId);
-
-    // Si la room est vide, la supprimer
-    if (room.participants.length === 0) {
-        rooms.delete(roomCode);
-        console.log(`Room ${roomCode} deleted (empty)`);
-    } else {
-        // Si l'hôte part, transférer à un autre participant
-        if (room.hostId === participantId && room.participants.length > 0) {
-            room.hostId = room.participants[0].id;
-            room.participants[0].isHost = true;
+        if (!room) {
+            socket.emit('error', { message: 'Room not found' });
+            return;
         }
 
-        // Notifier les autres participants
-        broadcastToRoom(roomCode, 'participant-left', {
-            participantId,
+        room.participants.push({
+            id: socket.id,
+            isHost: false
+        });
+
+        currentRoomCode = roomCode;
+        socket.join(roomCode);
+
+        // Notifier le nouveau participant
+        socket.emit('room-joined', {
+            roomCode,
+            participantId: socket.id,
             participants: getParticipantsList(room)
         });
 
-        console.log(`${participantId} left room ${roomCode}`);
-    }
-}
+        // Notifier les autres
+        socket.to(roomCode).emit('participant-joined', {
+            participantId: socket.id,
+            participants: getParticipantsList(room)
+        });
 
-// Nettoyer les rooms inactives (plus de 24h)
+        // Envoyer l'état actuel au nouveau participant
+        if (room.currentState) {
+            socket.emit('sync-state', {
+                ...room.currentState,
+                type: 'full-sync'
+            });
+        }
+
+        console.log(`${socket.id} joined room ${roomCode}`);
+    });
+
+    // Quitter une room
+    socket.on('leave-room', ({ roomCode }) => {
+        leaveRoom(socket, roomCode);
+    });
+
+    // Synchroniser l'état
+    socket.on('sync-state', (data) => {
+        const { roomCode, ...stateData } = data;
+
+        if (!rooms.has(roomCode)) {
+            socket.emit('error', { message: 'Room not found' });
+            return;
+        }
+
+        const room = rooms.get(roomCode);
+        room.currentState = stateData;
+
+        // Broadcast aux autres participants
+        socket.to(roomCode).emit('sync-state', stateData);
+
+        console.log(`Sync in ${roomCode}:`, stateData.type);
+    });
+
+    // Demander une synchronisation
+    socket.on('request-sync', ({ roomCode }) => {
+        const room = rooms.get(roomCode);
+        if (room && room.currentState) {
+            socket.emit('sync-state', {
+                ...room.currentState,
+                type: 'full-sync'
+            });
+        }
+    });
+
+    // Déconnexion
+    socket.on('disconnect', () => {
+        console.log('Client disconnected:', socket.id);
+        if (currentRoomCode) {
+            leaveRoom(socket, currentRoomCode);
+        }
+    });
+
+    // Fonction pour quitter une room
+    function leaveRoom(socket, roomCode) {
+        const room = rooms.get(roomCode);
+        if (!room) return;
+
+        room.participants = room.participants.filter(p => p.id !== socket.id);
+        socket.leave(roomCode);
+
+        if (room.participants.length === 0) {
+            rooms.delete(roomCode);
+            console.log(`Room ${roomCode} deleted (empty)`);
+        } else {
+            if (room.hostId === socket.id && room.participants.length > 0) {
+                room.hostId = room.participants[0].id;
+                room.participants[0].isHost = true;
+            }
+
+            io.to(roomCode).emit('participant-left', {
+                participantId: socket.id,
+                participants: getParticipantsList(room)
+            });
+
+            console.log(`${socket.id} left room ${roomCode}`);
+        }
+
+        currentRoomCode = null;
+    }
+});
+
+// Nettoyer les rooms inactives
 setInterval(() => {
     const now = Date.now();
-    const maxAge = 24 * 60 * 60 * 1000; // 24 hours
+    const maxAge = 24 * 60 * 60 * 1000;
 
     for (const [code, room] of rooms) {
         if (now - room.createdAt > maxAge) {
-            // Notifier les participants
-            room.participants.forEach(p => {
-                sendToClient(p.ws, 'error', { message: 'Room expired' });
-            });
+            io.to(code).emit('error', { message: 'Room expired' });
             rooms.delete(code);
-            console.log(`Room ${code} expired and deleted`);
+            console.log(`Room ${code} expired`);
         }
     }
-}, 60 * 60 * 1000); // Check every hour
+}, 60 * 60 * 1000);
 
 // Démarrer le serveur
 httpServer.listen(PORT, () => {
     console.log(`
 ╔══════════════════════════════════════════════════════════════╗
 ║                                                              ║
-║   🎵 YouTube Music Together Server                          ║
+║   🎵 YouTube Music Together Server (Socket.io)              ║
 ║                                                              ║
 ║   Server running on port ${PORT}                              ║
-║   WebSocket: ws://localhost:${PORT}                           ║
 ║   Health check: http://localhost:${PORT}/health               ║
 ║                                                              ║
 ╚══════════════════════════════════════════════════════════════╝
