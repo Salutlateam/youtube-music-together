@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>YouTube Music Together</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="container">
+    <header class="header">
+      <div class="logo">
+        <span class="logo-icon">🎵</span>
+        <span class="logo-text">YTM Together</span>
+      </div>
+      <div class="status-indicator" id="status-indicator">
+        <span class="status-dot"></span>
+        <span class="status-text">Déconnecté</span>
+      </div>
+    </header>
+
+    <!-- Vue principale (pas dans une room) -->
+    <main class="main-view" id="main-view">
+      <div class="section">
+        <h2>Créer une Room</h2>
+        <p class="description">Génère un code que tes amis peuvent utiliser pour te rejoindre</p>
+        <button class="btn btn-primary" id="create-room-btn">
+          <span class="btn-icon">✨</span>
+          Créer une Room
+        </button>
+      </div>
+
+      <div class="divider">
+        <span>ou</span>
+      </div>
+
+      <div class="section">
+        <h2>Rejoindre une Room</h2>
+        <p class="description">Entre le code partagé par ton ami</p>
+        <div class="input-group">
+          <input type="text" id="room-code-input" placeholder="Ex: ABC123" maxlength="6">
+          <button class="btn btn-secondary" id="join-room-btn">
+            Rejoindre
+          </button>
+        </div>
+      </div>
+    </main>
+
+    <!-- Vue Room (dans une room) -->
+    <main class="room-view hidden" id="room-view">
+      <div class="room-header">
+        <span class="room-label">Room Code</span>
+        <div class="room-code-display">
+          <span id="current-room-code">------</span>
+          <button class="copy-btn" id="copy-code-btn" title="Copier le code">
+            📋
+          </button>
+        </div>
+      </div>
+
+      <div class="participants-section">
+        <h3>Participants <span class="participant-count" id="participant-count">(0)</span></h3>
+        <ul class="participants-list" id="participants-list">
+          <!-- Participants will be added here -->
+        </ul>
+      </div>
+
+      <div class="sync-status" id="sync-status">
+        <span class="sync-icon">🔄</span>
+        <span class="sync-text">Synchronisé</span>
+      </div>
+
+      <button class="btn btn-danger" id="leave-room-btn">
+        Quitter la Room
+      </button>
+    </main>
+
+    <!-- Message si pas sur YouTube Music -->
+    <div class="warning-message hidden" id="warning-message">
+      <span class="warning-icon">⚠️</span>
+      <p>Ouvre <a href="https://music.youtube.com" target="_blank">YouTube Music</a> pour utiliser l'extension</p>
+    </div>
+
+    <footer class="footer">
+      <span>Made with ❤️ for music lovers</span>
+    </footer>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

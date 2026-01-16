@@ -1,0 +1,9 @@
+services:
+  - type: web
+    name: youtube-music-together
+    runtime: node
+    buildCommand: cd server && npm install
+    startCommand: cd server && npm start
+    envVars:
+      - key: NODE_ENV
+        value: production
