@@ -8,8 +8,8 @@ let currentRoom = null;
 let isHost = false;
 let participants = [];
 
-// Charger Socket.io client
-importScripts('https://cdn.socket.io/4.7.2/socket.io.min.js');
+// Charger Socket.io client (fichier local)
+importScripts('socket.io.min.js');
 
 // Connexion au serveur
 function connectToServer() {
